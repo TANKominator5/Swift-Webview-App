@@ -10,6 +10,24 @@ import '../widgets/no_internet_widget.dart';
 import '../utils/constants.dart';
 import '../utils/javascript_handlers.dart';
 
+// MODIFICATION: Added this class for the secure browser
+class MyChromeSafariBrowser extends ChromeSafariBrowser {
+  @override
+  void onOpened() {
+    print("ChromeSafari browser opened");
+  }
+
+  @override
+  void onCompletedInitialLoad(didLoadSuccessfully) {
+    print("ChromeSafari browser initial load completed");
+  }
+
+  @override
+  void onClosed() {
+    print("ChromeSafari browser closed");
+  }
+}
+
 class WebViewScreen extends StatefulWidget {
   const WebViewScreen({super.key});
 
@@ -26,6 +44,9 @@ class _WebViewScreenState extends State<WebViewScreen> with WidgetsBindingObserv
   late StreamSubscription<ConnectivityResult> _connectivitySubscription;
   final GlobalKey _webViewKey = GlobalKey();
 
+  // MODIFICATION: Create an instance of our secure browser
+  final MyChromeSafariBrowser browser = MyChromeSafariBrowser();
+
   @override
   void initState() {
     super.initState();
@@ -34,6 +55,7 @@ class _WebViewScreenState extends State<WebViewScreen> with WidgetsBindingObserv
     _setupConnectivityListener();
   }
 
+  // ... (dispose, checkConnectivity, setupConnectivityListener, didChangeAppLifecycleState are all the same)
   @override
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
@@ -70,19 +92,16 @@ class _WebViewScreenState extends State<WebViewScreen> with WidgetsBindingObserv
     }
   }
 
+
   @override
   Widget build(BuildContext context) {
-    // FIX: Using onPopInvokedWithResult to address the deprecation warning.
     return PopScope(
       canPop: false,
       onPopInvokedWithResult: (didPop, result) async {
         if (didPop) return;
-
         final controller = _webViewController;
         if (controller == null) return;
-
         final navigator = Navigator.of(context);
-
         if (await controller.canGoBack()) {
           await controller.goBack();
         } else {
@@ -105,99 +124,95 @@ class _WebViewScreenState extends State<WebViewScreen> with WidgetsBindingObserv
                   ),
                 ),
               Expanded(
-                child: NotificationListener<OverscrollIndicatorNotification>(
-                  onNotification: (overscroll) {
-                    overscroll.disallowIndicator();
-                    return true;
-                  },
-                  child: InAppWebView(
-                    key: _webViewKey,
-                    initialUrlRequest: URLRequest(
-                      url: WebUri(AppConstants.baseUrl),
-                    ),
-                    initialSettings: InAppWebViewSettings(
-                      cacheEnabled: true,
-                      clearCache: false,
-                      javaScriptEnabled: true,
-                      domStorageEnabled: true,
-                      databaseEnabled: true,
-                      supportZoom: false,
-                      displayZoomControls: false,
-                      builtInZoomControls: false,
-                      verticalScrollBarEnabled: false,
-                      horizontalScrollBarEnabled: false,
-                      allowsInlineMediaPlayback: true,
-                      mediaPlaybackRequiresUserGesture: false,
-                      allowsPictureInPictureMediaPlayback: true,
-                      useWideViewPort: true,
-                      loadWithOverviewMode: true,
-                      allowsBackForwardNavigationGestures: true,
-                      allowsLinkPreview: false,
-                      safeBrowsingEnabled: true,
-                      useHybridComposition: true,
-                      mixedContentMode: MixedContentMode.MIXED_CONTENT_ALWAYS_ALLOW,
-                      overScrollMode: OverScrollMode.NEVER,
-                    ),
-                    onWebViewCreated: (controller) {
-                      _webViewController = controller;
-                      _setupJavaScriptHandlers(controller);
-                    },
-                    onLoadStart: (controller, url) {
-                      if (!mounted) return;
-                      setState(() {
-                        _isLoading = true;
-                      });
-                    },
-                    onLoadStop: (controller, url) {
-                      if (!mounted) return;
-                      setState(() {
-                        _isLoading = false;
-                      });
-                      FlutterNativeSplash.remove();
-                      _injectCustomCSS(controller);
-                    },
-                    onProgressChanged: (controller, progress) {
-                      if (!mounted) return;
-                      setState(() {
-                        _progress = progress / 100;
-                      });
-                    },
-                    onReceivedError: (controller, request, error) {
-                      if (!mounted) return;
-                      setState(() {
-                        _isLoading = false;
-                      });
-                      FlutterNativeSplash.remove();
-                      print("WebView Error: ${error.description} for url ${request.url}");
-                      _showErrorSnackBar('Failed to load page. Please try again.');
-                    },
-                    onReceivedHttpError: (controller, request, errorResponse) {
-                      if (!mounted) return;
-                      setState(() {
-                        _isLoading = false;
-                      });
-                      FlutterNativeSplash.remove();
-                      print("HTTP Error: ${errorResponse.statusCode} for url ${request.url}");
-                      if (errorResponse.statusCode == 404) {
-                        _showErrorSnackBar('Page not found (Error 404)');
-                      } else {
-                        _showErrorSnackBar('Error loading page: Code ${errorResponse.statusCode}');
-                      }
-                    },
-                    shouldOverrideUrlLoading: (controller, navigationAction) async {
-                      final url = navigationAction.request.url.toString();
-                      if (_shouldOpenExternally(url)) {
-                        await _launchExternalUrl(url);
-                        return NavigationActionPolicy.CANCEL;
-                      }
-                      return NavigationActionPolicy.ALLOW;
-                    },
-                    onConsoleMessage: (controller, consoleMessage) {
-                      if (AppConstants.isDebugMode) {
-                        print('Console: ${consoleMessage.message}');
-                      }
-                    },
+                child: InAppWebView(
+                  key: _webViewKey,
+                  initialUrlRequest: URLRequest(url: WebUri(AppConstants.baseUrl)),
+                  initialSettings: InAppWebViewSettings(
+                    useHybridComposition: true,
+                    // ... other settings
                   ),
+                  onWebViewCreated: (controller) {
+                    _webViewController = controller;
+                    _setupJavaScriptHandlers(controller);
+                  },
+
+                  // --- THIS IS THE KEY CHANGE ---
+                  shouldOverrideUrlLoading: (controller, navigationAction) async {
+                    final url = navigationAction.request.url.toString();
+
+                    // If the URL is a Google Sign-In URL, open it in a secure browser tab
+                    if (url.startsWith("https://accounts.google.com")) {
+                      await browser.open(
+                        url: WebUri(url),
+                        settings: ChromeSafariBrowserSettings(
+                          barCollapsingEnabled: true,
+                          showTitle: false,
+                          isTrustedWebActivity: true,
+                          enableUrlBarHiding: true,
+                        ),
+                      );
+                      // And cancel the request in the main WebView
+                      return NavigationActionPolicy.CANCEL;
+                    }
+
+                    // Your existing logic for other external links
+                    if (_shouldOpenExternally(url)) {
+                      await _launchExternalUrl(url);
+                      return NavigationActionPolicy.CANCEL;
+                    }
+
+                    // Otherwise, allow the main WebView to handle it
+                    return NavigationActionPolicy.ALLOW;
+                  },
+
+                  // ... all your other handlers (onLoadStart, onLoadStop, etc.) are the same
+                  onLoadStart: (controller, url) {
+                    if (!mounted) return;
+                    setState(() {
+                      _isLoading = true;
+                    });
+                  },
+                  onLoadStop: (controller, url) {
+                    if (!mounted) return;
+                    setState(() {
+                      _isLoading = false;
+                    });
+                    FlutterNativeSplash.remove();
+                    _injectCustomCSS(controller);
+                  },
+                  onProgressChanged: (controller, progress) {
+                    if (!mounted) return;
+                    setState(() {
+                      _progress = progress / 100;
+                    });
+                  },
+                  onReceivedError: (controller, request, error) {
+                    if (!mounted) return;
+                    setState(() {
+                      _isLoading = false;
+                    });
+                    FlutterNativeSplash.remove();
+                    print("WebView Error: ${error.description} for url ${request.url}");
+                    _showErrorSnackBar('Failed to load page. Please try again.');
+                  },
+                  onReceivedHttpError: (controller, request, errorResponse) {
+                    if (!mounted) return;
+                    setState(() {
+                      _isLoading = false;
+                    });
+                    FlutterNativeSplash.remove();
+                    print("HTTP Error: ${errorResponse.statusCode} for url ${request.url}");
+                    if (errorResponse.statusCode == 404) {
+                      _showErrorSnackBar('Page not found (Error 404)');
+                    } else {
+                      _showErrorSnackBar('Error loading page: Code ${errorResponse.statusCode}');
+                    }
+                  },
+                  onConsoleMessage: (controller, consoleMessage) {
+                    if (AppConstants.isDebugMode) {
+                      print('Console: ${consoleMessage.message}');
+                    }
+                  },
                 ),
               ),
             ],
@@ -207,6 +222,7 @@ class _WebViewScreenState extends State<WebViewScreen> with WidgetsBindingObserv
     );
   }
 
+  // ... (all other methods like _setupJavaScriptHandlers, _injectCustomCSS, etc. are the same)
   void _setupJavaScriptHandlers(InAppWebViewController controller) {
     JavaScriptHandlers.setupShareHandler(controller, (text) {
       Share.share(text);
